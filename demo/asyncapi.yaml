@@ -1,0 +1,49 @@
+asyncapi: 3.0.0
+info: { title: sockwreck demo shop, version: 1.0.0 }
+channels:
+  main:
+    address: /
+    messages:
+      login: { $ref: '#/components/messages/login' }
+      ping: { $ref: '#/components/messages/ping' }
+      balance: { $ref: '#/components/messages/balance' }
+      buy: { $ref: '#/components/messages/buy' }
+      dm: { $ref: '#/components/messages/dm' }
+      reserve: { $ref: '#/components/messages/reserve' }
+      confirm: { $ref: '#/components/messages/confirm' }
+operations:
+  fromClient:
+    action: receive
+    channel: { $ref: '#/channels/main' }
+components:
+  messages:
+    login:
+      payload:
+        type: object
+        required: [type, user]
+        properties: { type: { const: login }, user: { type: string, minLength: 1 } }
+    ping:
+      payload: { type: object, required: [type], properties: { type: { const: ping } } }
+    balance:
+      payload: { type: object, required: [type], properties: { type: { const: balance } } }
+    buy:
+      payload:
+        type: object
+        required: [type, item, requestId]
+        properties:
+          type: { const: buy }
+          item: { type: string, enum: [potion, sword] }
+          quantity: { type: integer, minimum: 1, maximum: 99, default: 1 }
+          requestId: { type: string, format: uuid }
+    dm:
+      payload:
+        type: object
+        required: [type, to, text]
+        properties: { type: { const: dm }, to: { type: string }, text: { type: string } }
+    reserve:
+      payload:
+        type: object
+        required: [type, item]
+        properties: { type: { const: reserve }, item: { type: string, enum: [potion, sword] } }
+    confirm:
+      payload: { type: object, required: [type], properties: { type: { const: confirm } } }

@@ -1,0 +1,4 @@
+node_modules/
+dist/
+sockwreck-report/
+*.jsonl

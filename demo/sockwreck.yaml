@@ -1,0 +1,50 @@
+# The config "sockwreck demo" uses. Copy it as a starting point.
+target: ws://127.0.0.1:4100
+schema: ./asyncapi.yaml
+
+# Optional. Lets sockwreck restart the server after it crashes, so it can
+# shrink the crash. The port of "target" is passed as the PORT variable.
+server:
+  command: node server.mjs
+
+# "$run" is different on every try, so each try gets a fresh account.
+clients:
+  alice:
+    hello: [{ type: login, user: alice-$run }]
+    ready: { type: welcome }
+  bob:
+    hello: [{ type: login, user: bob-$run }]
+    ready: { type: welcome }
+  eve:
+    hello: [{ type: login, user: eve-$run }]
+    ready: { type: welcome }
+
+checks:
+  alive:
+    probe: { send: { type: ping }, reply: { type: pong } }
+
+  once:
+    - name: buy a potion
+      client: alice
+      message: { type: buy, item: potion, quantity: 1, requestId: $uuid }
+      done: { type: bought, requestId: $uuid }
+      probe: { send: { type: balance }, reply: { type: balance }, value: /amount }
+      min: 0
+    - name: buy a sword you can only afford once
+      client: alice
+      message: { type: buy, item: sword, quantity: 1, requestId: $uuid }
+      done: { type: bought, requestId: $uuid }
+      probe: { send: { type: balance }, reply: { type: balance }, value: /amount }
+      min: 0
+
+  private:
+    - name: direct message
+      client: alice
+      message: { type: dm, to: bob-$run, text: $canary }
+      recipient: bob
+
+flows:
+  - client: alice
+    messages:
+      - { type: reserve, item: sword }
+      - { type: confirm }

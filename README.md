@@ -1,0 +1,150 @@
+# sockwreck
+
+**Break your own WebSocket server before your users do.**
+
+sockwreck sends your server broken messages, the same request many times at once, messages in the wrong order, dropped connections and two clients acting at the same moment. It then checks three things:
+
+- **It counts once.** One purchase is charged once, even if it is sent twice.
+- **It stays private.** A direct message reaches only the people it is meant for.
+- **It stays up.** No message can crash or hang the server, or cut off someone else.
+
+When a rule breaks, you get the shortest script it could find that still breaks it:
+
+```text
+1. [takes effect once] asked for 1, but it took effect 2 times: the value went from 100 to 80
+   Attack: burst (buy a potion: same request 5 times at once)
+   Shortest script: 3 steps, down from 6. It came back in 5 of 5 tries.
+         5 ms  value at /amount is 100
+         6 ms  alice#1 connects and logs in
+         7 ms  alice#1 -> {"type":"buy","item":"potion","quantity":1,"requestId":"23867a0e-…"}
+         7 ms  alice#1 -> {"type":"buy","item":"potion","quantity":1,"requestId":"23867a0e-…"}
+        13 ms  alice#1 <- {"type":"bought","item":"potion","quantity":1,"requestId":"23867a0e-…"}
+        13 ms  alice#1 <- {"type":"bought","item":"potion","quantity":1,"requestId":"23867a0e-…"}
+       103 ms  value at /amount is 80
+```
+
+> [!WARNING]
+> sockwreck sends broken data on purpose. It can crash a server and change its data. Use a test server with test data. **Only test servers you own or have permission to test.** By default it refuses any host that is not this machine.
+
+## Try it
+
+You need Node.js 20 or newer. sockwreck is not on npm yet, so run it from the source:
+
+```sh
+npm install
+npm run build
+node dist/cli.js demo          # a small shop server with six bugs left in
+node dist/cli.js demo --fixed  # the same server with the bugs fixed
+```
+
+The first command finds six problems. The second finds none. `npm link` gives you the `sockwreck` command.
+
+## Test your own server
+
+The server can be written in any language. It only has to speak WebSocket and JSON.
+
+```sh
+sockwreck init    # writes sockwreck.yaml
+sockwreck run
+```
+
+```yaml
+target: ws://127.0.0.1:8080/ws
+schema: ./asyncapi.yaml            # optional: AsyncAPI 2/3 or JSON Schema
+
+server:                            # optional: restart it after a crash
+  command: npm start               # gets the port in the PORT variable
+
+clients:                           # $run is new on every try: a fresh account
+  alice:
+    hello: [{ type: login, user: alice-$run }]
+    ready: { type: welcome }
+  bob:
+    hello: [{ type: login, user: bob-$run }]
+    ready: { type: welcome }
+  eve:
+    hello: [{ type: login, user: eve-$run }]
+    ready: { type: welcome }
+
+checks:
+  alive:
+    probe: { send: { type: ping }, reply: { type: pong } }
+  once:
+    - client: alice
+      message: { type: buy, item: potion, requestId: $uuid }
+      done: { type: bought, requestId: $uuid }
+      probe: { send: { type: balance }, reply: { type: balance }, value: /amount }
+      min: 0
+  private:
+    - client: alice
+      recipient: bob
+      message: { type: dm, to: bob-$run, text: $canary }
+
+flows:                             # messages that have a normal order
+  - client: alice
+    messages: [{ type: reserve, item: sword }, { type: confirm }]
+```
+
+You do not say what a purchase costs. sockwreck does it once normally, sees how far the value moves, and uses that to count.
+
+| Setting | Meaning |
+| --- | --- |
+| `clients.*.query`, `headers`, `protocols` | For servers that log in through the URL, a header or a subprotocol |
+| `clients.*.hello`, `ready` | Messages sent after connecting, and the reply that means "logged in" |
+| `once.message` | One operation. `$uuid` (text) or `$int` (number) is its request id, and copies share it. Without an id, repeats count as separate requests |
+| `once.done` | The reply that confirms it. Also catches "confirmed twice, charged once" |
+| `once.probe` | How to read the number that changes. `value` is a JSON pointer |
+| `once.min`, `max` | Limits the number may never pass, such as a balance below 0 |
+| `private.allowed` | More clients that may see the message. At least one client must be left out |
+| `settle_ms`, `timeout_ms`, `burst` | Quiet time before judging (80), longest wait for a reply (3000), copies in a burst (5) |
+
+### No message format written down?
+
+Record normal traffic through a local proxy and let sockwreck guess it:
+
+```sh
+sockwreck record ws://127.0.0.1:8080/ws   # point your client at the address it prints
+sockwreck infer traffic.jsonl             # writes messages.schema.json
+```
+
+`traffic.jsonl` can hold passwords and private text. Do not share it. The schema holds field names, types and message type names, but none of the other values.
+
+### Reports and CI
+
+Each run writes `sockwreck-report/` with `report.md`, `report.json` and one file per problem. After a fix, run `sockwreck replay sockwreck-report/case-1.json`.
+
+Exit code `0` means nothing was found, `1` means problems were found, and `2` means something could not be tested. A check that cannot be judged is never counted as a pass.
+
+### A server on another machine
+
+You have to name the host and state that you may test it, on the command line, every time. A config file cannot do it for you.
+
+```sh
+sockwreck run --target wss://staging.example.com/ws \
+  --allow-host staging.example.com --i-have-permission
+```
+
+## What it does not do
+
+- **It does not prove a server is correct.** Races depend on timing. Passing means these cases did not break it. `--repeat` tries more often.
+- **JSON text messages only.** No Protobuf or MessagePack, and no Socket.IO framing.
+- **`once` needs a number that moves by the same amount each time.**
+- **Rate limits by IP address can look like an outage.** Turn them off on the test server.
+- **Slow servers make slow runs**, because it waits about three times as long as one operation takes.
+- **It is not a load test or a security scanner.** It does not look for injection, stolen sessions or weak logins.
+- `$ref` to another file is not supported, and `pattern` in a schema is not solved. Put an `example` on those fields.
+- `server.command` runs in a shell. Only use config files you trust.
+
+## Development
+
+```sh
+npm test
+```
+
+The tests turn on one demo bug at a time and require exactly that bug to be reported, and nothing on the fixed server. Runs on Linux have been tested. macOS and Windows have not.
+
+It uses [ws](https://github.com/websockets/ws) (MIT) and [yaml](https://github.com/eemeli/yaml) (ISC). The idea of testing from a schema owes a lot to [Schemathesis](https://github.com/schemathesis/schemathesis), which does it for HTTP. No code was taken from it.
+
+## License
+
+MIT
