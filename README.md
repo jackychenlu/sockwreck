@@ -31,6 +31,8 @@ When a rule breaks, you get the shortest script it could find that still breaks 
 You need Node.js 20 or newer. sockwreck is not on npm yet, so run it from the source:
 
 ```sh
+git clone https://github.com/jackychenlu/sockwreck.git
+cd sockwreck
 npm install
 npm run build
 node dist/cli.js demo          # a small shop server with six bugs left in
