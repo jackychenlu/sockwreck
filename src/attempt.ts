@@ -46,7 +46,8 @@ export class Attempt {
     const result: Result = { transcript: this.log, bystanderDropped: false };
     try {
       // A client that takes no part. If the attack cuts it off, that is a bug too.
-      const used = new Set([...c.steps.flatMap((s) => (s.do === 'connect' ? [s.client] : [])), c.once?.check.client]);
+      // It must not stand in for the recipient, or the recipient is never offline.
+      const used = new Set([c.private?.check.recipient, ...c.steps.flatMap((s) => (s.do === 'connect' ? [s.client] : [])), c.once?.check.client]);
       const spare = Object.keys(this.config.clients).find((n) => !used.has(n));
       const bystander = await this.open('bystander', spare ?? null, !!spare, false);
       const before = c.once && (await this.probeValue(c.once.check));

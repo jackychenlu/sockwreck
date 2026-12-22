@@ -23,7 +23,7 @@ const EXPECT = {
   'double-charge': [/^once:repeated:buy$/, 3],
   overspend: [/^once:below-min:buy$/, 3],
   negative: [/^once:wrong-way:buy$/, 2],
-  leak: [/^private:direct message$/, 5],
+  leak: [/^private:direct message$/, 2],
   crash: [/^alive:at .*server\.mjs/, 2],
   'crash-order': [/^alive:at .*server\.mjs/, 2],
 };

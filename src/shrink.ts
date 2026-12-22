@@ -22,7 +22,10 @@ export async function shrink(c: Case, v: Violation, attempt: (c: Case) => Promis
     let removed = false;
     for (let at = 0; at < steps.length; ) {
       const fewer = [...steps.slice(0, at), ...steps.slice(at + size)];
-      if (fewer.length && (await still(fewer))) { steps = fewer; removed = true; } else at += size;
+      // The wait after a lost connection gives the server time to notice it.
+      // Without it the script may still fail now and then, but not reliably.
+      const lonelyWait = size === 1 && steps[at]!.do === 'wait' && steps.slice(0, at).some((x) => x.do === 'drop');
+      if (!lonelyWait && fewer.length && (await still(fewer))) { steps = fewer; removed = true; } else at += size;
     }
     if (size === 1 && !removed) break;
     size = size === 1 ? 1 : Math.ceil(size / 2);
