@@ -1,5 +1,5 @@
 import type { Result } from './attempt.js';
-import type { Case, JsonObject, Step, Violation } from './types.js';
+import type { Case, Json, JsonObject, Step, Violation } from './types.js';
 
 const MAX_RUNS = 120;
 
@@ -36,11 +36,16 @@ export async function shrink(c: Case, v: Violation, attempt: (c: Case) => Promis
   if (v.rule === 'alive') {
     for (let i = 0; i < steps.length; i++) {
       const s = steps[i]!;
-      if (s.do !== 'send' || !s.data || typeof s.data !== 'object' || Array.isArray(s.data)) continue;
-      for (const key of Object.keys(s.data)) {
+      if (s.do !== 'send') continue;
+      // In a list such as [buy, { item: potion }] the fields are in the second place.
+      const fields = (d: Json): Json => (Array.isArray(d) ? d[1] ?? null : d);
+      const start = fields(s.data);
+      if (!start || typeof start !== 'object' || Array.isArray(start)) continue;
+      for (const key of Object.keys(start)) {
         const now = steps[i] as typeof s;
-        const data: JsonObject = { ...(now.data as JsonObject) };
-        delete data[key];
+        const less: JsonObject = { ...(fields(now.data) as JsonObject) };
+        delete less[key];
+        const data: Json = Array.isArray(now.data) ? now.data.map((x, j) => (j === 1 ? less : x)) : less;
         const next = steps.map((x, j) => (j === i ? { ...now, data } : x));
         if (await still(next)) steps = next;
       }

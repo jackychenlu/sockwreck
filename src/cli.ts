@@ -38,6 +38,10 @@ Only test servers you own or have permission to test.`;
 const STARTER = `# See the README for every setting.
 target: ws://127.0.0.1:8080/
 
+# For a Socket.IO server, add these. Messages are then lists: [buy, { item: potion }].
+# protocol: socket.io
+# namespace: /
+
 # Optional: AsyncAPI 2/3 or JSON Schema. "sockwreck record" and "infer" can make one.
 # schema: ./messages.schema.json
 

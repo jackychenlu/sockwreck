@@ -113,6 +113,23 @@ export const RAW: Mutant[] = [
   { note: 'binary data', kind: 'raw', base64: '/wD+gICA' },
 ];
 
+/** The same idea one layer lower: frames that no Socket.IO client would send. */
+export const RAW_SOCKET_IO: Mutant[] = [
+  { note: 'empty text', kind: 'raw', text: '' },
+  { note: 'an unknown packet type', kind: 'raw', text: '9' },
+  { note: 'an event without a name', kind: 'raw', text: '42[]' },
+  { note: 'an event that is an object', kind: 'raw', text: '42{"type":"x"}' },
+  { note: 'a cut-off event', kind: 'raw', text: '42["x"' },
+  { note: 'an event named "disconnect"', kind: 'raw', text: '42["disconnect"]' },
+  { note: 'an event with a number for a name', kind: 'raw', text: '42[1]' },
+  { note: 'a __proto__ key', kind: 'raw', text: '42["__proto__",{"__proto__":{"admin":true}}]' },
+  { note: 'an answer nobody asked for', kind: 'raw', text: '43999999["x"]' },
+  { note: 'a namespace that does not exist', kind: 'raw', text: '42/nowhere,["x"]' },
+  { note: 'a binary event without its data', kind: 'raw', text: '451-["x",{"_placeholder":true,"num":7}]' },
+  { note: '5,000 nested lists', kind: 'raw', text: `42["x",${'['.repeat(5000)}${']'.repeat(5000)}]` },
+  { note: 'binary data', kind: 'raw', base64: '/wD+gICA' },
+];
+
 /** Every message we know. A message from the config wins over one made up from the schema. */
 export function knownMessages(config: Config, schema: Message[]): { name: string; client: string; message: Json }[] {
   const first = Object.keys(config.clients)[0]!;
@@ -125,6 +142,11 @@ export function knownMessages(config: Config, schema: Message[]): { name: string
   ];
   const out = new Map<string, { name: string; client: string; message: Json }>();
   for (const s of schema) {
+    if (Array.isArray(s.sample)) {
+      const hit = real.find((r) => label(r.message) === label(s.sample));
+      out.set(label(s.sample), { name: s.name, client: hit?.client ?? first, message: hit?.message ?? s.sample });
+      continue;
+    }
     const consts = Object.fromEntries(Object.entries<any>(s.schema.properties ?? {}).filter(([, p]) => p?.const !== undefined).map(([k, p]) => [k, p.const])) as JsonObject;
     const hit = Object.keys(consts).length ? real.find((r) => matches(r.message, consts)) : undefined;
     const message = hit && s.sample && typeof s.sample === 'object' && !Array.isArray(s.sample) ? { ...s.sample, ...(hit.message as JsonObject) } : s.sample;
@@ -148,7 +170,7 @@ export function aliveCases(config: Config, schema: Message[], batch: number, ran
       out.push({ title: batch === 1 ? `${name}: ${mutants[i]!.note}` : `${name}: broken messages ${i + 1} to ${Math.min(i + batch, mutants.length)}`, attack: 'malformed', steps });
     }
   };
-  batches('any message', client, RAW);
+  batches('any message', client, config.socketio ? RAW_SOCKET_IO : RAW);
   for (const k of known) batches(k.name, k.client, mutate(k.message));
 
   for (const k of known) {

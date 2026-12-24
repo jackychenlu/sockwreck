@@ -37,6 +37,8 @@
   "devDependencies": {
     "@types/node": "^20.19.43",
     "@types/ws": "^8.18.2",
+    "socket.io": "^4.8.4",
+    "socket.io-client": "^4.8.4",
     "typescript": "^7.1.2"
   }
 }

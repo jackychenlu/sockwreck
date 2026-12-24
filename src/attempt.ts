@@ -1,12 +1,18 @@
 import WebSocket from 'ws';
 import type { ServerProcess } from './server-process.js';
-import { matches, pointer, Values } from './template.js';
+import { ACK, decode, encode, join, wantsAnswer } from './socketio.js';
+import { matches, matchesStart, pointer, Values } from './template.js';
 import { type Case, type Config, type Json, type Step, UsageError, type Violation } from './types.js';
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const clip = (s: string, n = 200) => (s.length > n ? `${s.slice(0, n)}… (${s.length} chars)` : s);
 
-interface Conn { as: string; client: string | null; ws: WebSocket; frames: { text: string; json: unknown }[]; dropped: boolean }
+interface Frame { text: string; json: unknown; /** The operation this answers, when Socket.IO says so. */ op?: string }
+interface Conn {
+  as: string; client: string | null; ws: WebSocket; frames: Frame[]; dropped: boolean;
+  /** Socket.IO: events that asked for an answer, by their number. */
+  asked: Map<number, { event: Json; op?: string }>;
+}
 
 export interface Result {
   violation?: Violation;
@@ -24,6 +30,7 @@ export interface Result {
 export interface Tuning { settleMs: number; watchBystander: boolean }
 
 export const label = (m: Json): string => {
+  if (Array.isArray(m) && typeof m[0] === 'string') return clip(m[0], 30);
   if (m && typeof m === 'object' && !Array.isArray(m)) for (const k of ['type', 'event', 'action', 'op', 'kind', 'cmd', 'method', 'name']) if (typeof m[k] === 'string') return m[k] as string;
   return clip(JSON.stringify(m), 30);
 };
@@ -89,28 +96,31 @@ export class Attempt {
     for (const [k, v] of Object.entries(cfg.query ?? {})) url.searchParams.set(k, this.values.fillString(v));
     const headers = Object.fromEntries(Object.entries(cfg.headers ?? {}).map(([k, v]) => [k, this.values.fillString(v)]));
     const ws = new WebSocket(url, cfg.protocols ?? [], { headers, perMessageDeflate: false, followRedirects: false, handshakeTimeout: this.config.timeoutMs });
-    const conn: Conn = { as, client, ws, frames: [], dropped: false };
+    const conn: Conn = { as, client, ws, frames: [], dropped: false, asked: new Map() };
+    const joined = this.config.socketio && this.join(conn, cfg.auth);
     this.conns.push(conn);
     ws.on('message', (raw) => {
-      const text = raw.toString();
-      let json: unknown;
-      try { json = JSON.parse(text); } catch { /* not JSON */ }
-      conn.frames.push({ text, json });
+      const frame = this.read(conn, raw.toString());
+      if (!frame) return;
+      conn.frames.push(frame);
       this.lastFrame = performance.now();
-      if (show) this.note(`${as} <- ${clip(text)}`);
+      if (show) this.note(`${as} <- ${clip(this.config.socketio && frame.json !== undefined ? JSON.stringify(frame.json) : frame.text)}`);
     });
     await new Promise<void>((ok, bad) => { ws.once('open', ok); ws.once('error', bad); });
     ws.on('error', () => {});
+    const refused = await joined;
+    // The bystander may have no account, and then being turned away is fine.
+    if (refused !== undefined && client !== null) throw ws.readyState === WebSocket.OPEN ? new UsageError(`client "${client}" was refused: ${refused}`) : new Error(refused);
     if (show) {
       ws.on('close', (code) => { if (!conn.dropped && ws.readyState === WebSocket.CLOSED && !this.finished) this.note(`${as} was disconnected by the server (code ${code})`); });
       this.note(`${as} connects${hello && cfg.hello.length ? ' and logs in' : ''}`);
     }
     if (hello && cfg.hello.length) {
-      for (const m of cfg.hello) ws.send(JSON.stringify(this.values.fill(m)));
+      for (const m of cfg.hello) this.send(conn, m);
       if (cfg.ready !== undefined) {
         if (!(await this.waitFor(conn, this.values.fill(cfg.ready), 0))) {
           throw ws.readyState === WebSocket.OPEN || !this.server.exited
-            ? new UsageError(`client "${client}" never got its "ready" reply ${JSON.stringify(cfg.ready)}. It got: ${clip(conn.frames.map((f) => f.text).join(' ') || 'nothing')}`)
+            ? new UsageError(`client "${client}" never got its "ready" reply ${JSON.stringify(cfg.ready)}. It got: ${clip(conn.frames.map((f) => f.text).join(' ') || 'nothing')}${conn.frames[0]?.text.startsWith('0{"sid"') && !this.config.socketio ? '\nThis is a Socket.IO server. Add "protocol: socket.io" to the config.' : ''}`)
             : new Error('server exited');
         }
       } else await sleep(this.tuning.settleMs);
@@ -118,10 +128,56 @@ export class Attempt {
     return conn;
   }
 
+  /** Writes a message the way this server expects it. Returns what to show in the script. */
+  private send(conn: Conn, message: Json, op?: string): string {
+    const data = this.values.fill(message);
+    if (!this.config.socketio) { const text = JSON.stringify(data); conn.ws.send(text); return text; }
+    const id = conn.asked.size;
+    if (wantsAnswer(data)) conn.asked.set(id, { event: (data as Json[])[0]!, op });
+    conn.ws.send(encode(data, this.config.socketio.namespace, id));
+    return JSON.stringify(data);
+  }
+
+  /** Turns a text frame into something to look at, or into nothing for the plumbing of Socket.IO. */
+  private read(conn: Conn, text: string): Frame | undefined {
+    if (!this.config.socketio) {
+      let json: unknown;
+      try { json = JSON.parse(text); } catch { /* not JSON */ }
+      return { text, json };
+    }
+    const p = decode(text, this.config.socketio.namespace);
+    if (p.kind === 'ping') { conn.ws.send('3'); return undefined; }
+    if (p.kind === 'left') { conn.ws.terminate(); return undefined; }
+    if (p.kind === 'event') return { text, json: p.data };
+    if (p.kind === 'answer') { const asked = conn.asked.get(p.id ?? -1); return { text, json: [ACK, asked?.event ?? null, ...p.data], op: asked?.op }; }
+    return p.kind === 'other' ? { text, json: undefined } : undefined;
+  }
+
+  /** Joins the namespace. Resolves to the reason when the server says no. */
+  private join(conn: Conn, auth?: Json): Promise<string | undefined> {
+    const { namespace } = this.config.socketio!;
+    return new Promise((done) => {
+      const end = (reason?: string) => { clearTimeout(timer); conn.ws.off('message', look); conn.ws.off('close', gone); done(reason); };
+      const gone = () => end('the server closed the connection');
+      const look = (raw: WebSocket.RawData) => {
+        const p = decode(raw.toString(), namespace);
+        if (p.kind === 'open') conn.ws.send(join(namespace, auth === undefined ? undefined : this.values.fill(auth)));
+        if (p.kind === 'joined') end();
+        if (p.kind === 'refused') end(p.reason);
+      };
+      const timer = setTimeout(() => end(`no answer within ${this.config.timeoutMs} ms. Is this a Socket.IO server, version 3 or newer?`), this.config.timeoutMs);
+      conn.ws.on('message', look);
+      conn.ws.on('close', gone);
+    });
+  }
+
+  /** Is this the reply we wait for? In Socket.IO the last arguments may be left out. */
+  private is(got: unknown, want: Json): boolean { return this.config.socketio ? matchesStart(got, want) : matches(got, want); }
+
   private async waitFor(conn: Conn, want: Json, from: number): Promise<unknown> {
     const end = performance.now() + this.config.timeoutMs;
     while (performance.now() < end) {
-      const hit = conn.frames.slice(from).find((f) => matches(f.json, want));
+      const hit = conn.frames.slice(from).find((f) => this.is(f.json, want));
       if (hit) return hit.json;
       if (conn.ws.readyState !== WebSocket.OPEN) return undefined;
       await sleep(1);
@@ -165,8 +221,7 @@ export class Attempt {
         conn.ws.send(s.text ?? Buffer.from(s.base64 ?? '', 'base64'));
         this.note(`${s.as} -> ${s.note}: ${clip(s.text ?? `<binary ${s.base64}>`)}`);
       } else {
-        const text = JSON.stringify(this.values.fill(s.data));
-        conn.ws.send(text);
+        const text = this.send(conn, s.data, s.op);
         if (s.op && !this.sentOps.has(s.op)) this.sentOps.set(s.op, performance.now());
         this.note(`${s.as} -> ${clip(text)}`);
       }
@@ -188,18 +243,18 @@ export class Attempt {
   }
 
   private collectAcks(conn: Conn, done: Json): void {
-    const last = conn.frames.at(-1)?.json;
+    const last = conn.frames.at(-1);
     for (const op of this.sentOps.keys()) {
-      if (this.ackedOps.has(op)) continue;
+      if (this.ackedOps.has(op) || (last?.op !== undefined && last.op !== op)) continue;
       const want = this.values.fill(JSON.parse(JSON.stringify(done).replace(/\$(uuid|int)\b(?!#)/g, `$$$1#${op}`)));
-      if (matches(last, want)) this.ackedOps.set(op, performance.now());
+      if (this.is(last?.json, want)) this.ackedOps.set(op, performance.now());
     }
   }
 
   private async probeValue(check: NonNullable<Case['once']>['check']): Promise<unknown> {
     const conn = await this.open('probe', check.client, true, false);
     const from = conn.frames.length;
-    conn.ws.send(JSON.stringify(this.values.fill(check.probe.send)));
+    this.send(conn, check.probe.send);
     const got = await this.waitFor(conn, this.values.fill(check.probe.reply), from);
     conn.ws.terminate();
     if (got === undefined) throw new UsageError(`check "${check.name}": the probe got no reply matching ${JSON.stringify(check.probe.reply)}`);
@@ -217,7 +272,7 @@ export class Attempt {
       const fresh = await this.open('checker', name, true, false);
       if (probe) {
         const from = fresh.frames.length;
-        fresh.ws.send(JSON.stringify(this.values.fill(probe.send)));
+        this.send(fresh, probe.send);
         if ((await this.waitFor(fresh, this.values.fill(probe.reply), from)) === undefined) return 'a new client connects but gets no answer';
       } else {
         const pong = await new Promise<boolean>((ok) => {

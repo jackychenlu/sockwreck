@@ -54,7 +54,7 @@ export function readMessages(doc: any, file = 'schema'): Message[] {
 }
 
 const refName = (v: any): string | undefined => (typeof v?.$ref === 'string' ? v.$ref.split('/').pop() : undefined);
-const constName = (s: Schema): string | undefined => Object.values<any>(s?.properties ?? {}).find((p) => typeof p?.const === 'string')?.const;
+const constName = (s: Schema): string | undefined => [...Object.values<any>(s?.properties ?? {}), ...(s?.prefixItems ?? [])].find((p) => typeof p?.const === 'string')?.const;
 
 function deref(v: any, doc: any): any {
   for (let hops = 0; typeof v?.$ref === 'string'; hops++) {
@@ -77,6 +77,7 @@ function expand(raw: any, doc: any, depth: number): Schema {
   }
   delete out.allOf;
   if (out.properties) out.properties = Object.fromEntries(Object.entries(out.properties).map(([k, v]) => [k, expand(v, doc, depth + 1)]));
+  if (out.prefixItems) out.prefixItems = out.prefixItems.map((x: any) => expand(x, doc, depth + 1));
   if (out.items) out.items = expand(out.items, doc, depth + 1);
   const pick = s.oneOf?.[0] ?? s.anyOf?.[0];
   if (pick) out = { ...out, ...expand(pick, doc, depth + 1) };
@@ -84,7 +85,7 @@ function expand(raw: any, doc: any, depth: number): Schema {
 }
 
 export const typeOf = (s: Schema): string | undefined =>
-  (Array.isArray(s.type) ? s.type.find((t: string) => t !== 'null') : s.type) ?? (s.properties ? 'object' : s.items ? 'array' : undefined);
+  (Array.isArray(s.type) ? s.type.find((t: string) => t !== 'null') : s.type) ?? (s.properties ? 'object' : s.items || s.prefixItems ? 'array' : undefined);
 
 /** One plausible valid value. Not a validator: "pattern" is not solved, so give an example for those. */
 export function sample(s: Schema): Json {
@@ -95,7 +96,8 @@ export function sample(s: Schema): Json {
   if (s.enum?.length) return s.enum[0];
   switch (typeOf(s)) {
     case 'object': return Object.fromEntries(Object.entries<Schema>(s.properties ?? {}).map(([k, v]) => [k, sample(v)])) as JsonObject;
-    case 'array': return Array.from({ length: Math.min(s.minItems ?? 1, 10) }, () => sample(s.items ?? {}));
+    case 'array': if (s.prefixItems) return s.prefixItems.map(sample);
+      return Array.from({ length: Math.min(s.minItems ?? 1, 10) }, () => sample(s.items ?? {}));
     case 'integer':
     case 'number': return s.minimum ?? (s.exclusiveMinimum !== undefined ? s.exclusiveMinimum + 1 : Math.min(1, s.maximum ?? 1));
     case 'boolean': return true;

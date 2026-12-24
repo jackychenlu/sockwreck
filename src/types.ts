@@ -7,6 +7,8 @@ export interface ClientConfig {
   query?: Record<string, string>;
   headers?: Record<string, string>;
   protocols?: string[];
+  /** Socket.IO only: what io(url, { auth }) would send. */
+  auth?: Json;
   hello: Json[];
   ready?: Json;
 }
@@ -21,6 +23,8 @@ export interface Flow { client: string; messages: Json[] }
 export interface Config {
   dir: string;
   target: string;
+  /** Set for a Socket.IO server. Messages are then lists: [event, ...arguments]. */
+  socketio?: { namespace: string };
   server?: { command: string; readyTimeoutMs: number };
   schema?: string;
   clients: Record<string, ClientConfig>;

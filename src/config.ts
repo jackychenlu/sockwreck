@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { parse } from 'yaml';
 import { MAX_BURST } from './safety.js';
+import { ACK } from './socketio.js';
 import { hasCanary } from './template.js';
 import { UsageError, type ClientConfig, type Config, type Flow, type Json, type OnceCheck, type PrivateCheck, type Probe } from './types.js';
 
@@ -36,12 +37,26 @@ export function parseConfig(source: string, dir: string): Config {
   } catch (e) {
     throw new UsageError(`config is not valid YAML or JSON: ${(e as Error).message}`);
   }
-  const root = object(doc, 'file', ['target', 'server', 'schema', 'clients', 'checks', 'flows', 'settle_ms', 'timeout_ms', 'burst'], ['target', 'clients']);
+  const root = object(doc, 'file', ['target', 'protocol', 'namespace', 'server', 'schema', 'clients', 'checks', 'flows', 'settle_ms', 'timeout_ms', 'burst'], ['target', 'clients']);
+
+  if (root.protocol !== undefined && root.protocol !== 'websocket' && root.protocol !== 'socket.io') fail('protocol', 'must be websocket or socket.io');
+  const socketio = root.protocol === 'socket.io' ? { namespace: text(root.namespace ?? '/', 'namespace') } : undefined;
+  if (socketio && !socketio.namespace.startsWith('/')) fail('namespace', 'must start with /');
+  if (!socketio && root.namespace !== undefined) fail('namespace', 'needs "protocol: socket.io"');
+  /** Checks a message that sockwreck will send. */
+  const message = (v: unknown, where: string): Json => {
+    if (socketio && !(Array.isArray(v) && typeof v[0] === 'string' && v[0])) fail(where, 'must be a list that starts with the event name, such as [buy, { item: potion }]');
+    if (Array.isArray(v) && socketio && v.slice(0, -1).includes(ACK)) fail(where, `may have ${ACK} only at the end`);
+    return v as Json;
+  };
+
+  const ask = (p: Probe, where: string): Probe => { message(p.send, `${where}.send`); return p; };
 
   const clients: Record<string, ClientConfig> = {};
   for (const [name, v] of Object.entries(object(root.clients, 'clients', Object.keys(root.clients ?? {})))) {
-    const c = object(v ?? {}, `clients.${name}`, ['query', 'headers', 'protocols', 'hello', 'ready']);
-    clients[name] = { query: c.query, headers: c.headers, protocols: c.protocols, hello: list(c.hello, `clients.${name}.hello`), ready: c.ready };
+    const c = object(v ?? {}, `clients.${name}`, ['query', 'headers', 'protocols', 'auth', 'hello', 'ready']);
+    if (c.auth !== undefined && !socketio) fail(`clients.${name}.auth`, 'needs "protocol: socket.io"');
+    clients[name] = { query: c.query, headers: c.headers, protocols: c.protocols, auth: c.auth, hello: list(c.hello, `clients.${name}.hello`).map((m, i) => message(m, `clients.${name}.hello[${i}]`)), ready: c.ready };
   }
   if (!Object.keys(clients).length) fail('clients', 'needs at least one client');
   const client = (v: unknown, where: string): string => {
@@ -56,8 +71,8 @@ export function parseConfig(source: string, dir: string): Config {
     const w = `checks.once[${i}]`;
     const o = object(v, w, ['name', 'client', 'message', 'done', 'probe', 'min', 'max'], ['client', 'message', 'probe']);
     return {
-      name: o.name ?? `once #${i + 1}`, client: client(o.client, `${w}.client`), message: o.message, done: o.done,
-      probe: probe(o.probe, `${w}.probe`, true) as OnceCheck['probe'],
+      name: o.name ?? `once #${i + 1}`, client: client(o.client, `${w}.client`), message: message(o.message, `${w}.message`), done: o.done,
+      probe: ask(probe(o.probe, `${w}.probe`, true), `${w}.probe`) as OnceCheck['probe'],
       min: o.min === undefined ? undefined : number(o.min, `${w}.min`, -Infinity),
       max: o.max === undefined ? undefined : number(o.max, `${w}.max`, -Infinity),
     };
@@ -71,12 +86,12 @@ export function parseConfig(source: string, dir: string): Config {
     const to = client(o.recipient, `${w}.recipient`);
     const allowed = [...new Set([from, to, ...list(o.allowed, `${w}.allowed`).map((a) => client(a, `${w}.allowed`))])];
     if (Object.keys(clients).every((c) => allowed.includes(c))) fail(w, 'needs one more client in clients that must not see the message');
-    return { name: o.name ?? `private #${i + 1}`, client: from, message: o.message, recipient: to, allowed };
+    return { name: o.name ?? `private #${i + 1}`, client: from, message: message(o.message, `${w}.message`), recipient: to, allowed };
   });
 
   const flows = list(root.flows, 'flows').map((v, i): Flow => {
     const o = object(v, `flows[${i}]`, ['client', 'messages'], ['client', 'messages']);
-    return { client: client(o.client, `flows[${i}].client`), messages: list(o.messages, `flows[${i}].messages`) };
+    return { client: client(o.client, `flows[${i}].client`), messages: list(o.messages, `flows[${i}].messages`).map((m, j) => message(m, `flows[${i}].messages[${j}]`)) };
   });
 
   let server: Config['server'];
@@ -86,9 +101,9 @@ export function parseConfig(source: string, dir: string): Config {
   }
 
   return {
-    dir, target: text(root.target, 'target'), server, clients, flows,
+    dir, target: text(root.target, 'target'), socketio, server, clients, flows,
     schema: root.schema === undefined ? undefined : resolve(dir, text(root.schema, 'schema')),
-    checks: { aliveProbe: alive.probe === undefined ? undefined : probe(alive.probe, 'checks.alive.probe', false), once, private: priv },
+    checks: { aliveProbe: alive.probe === undefined ? undefined : ask(probe(alive.probe, 'checks.alive.probe', false), 'checks.alive.probe'), once, private: priv },
     settleMs: number(root.settle_ms ?? 80, 'settle_ms', 0, 60000),
     timeoutMs: number(root.timeout_ms ?? 3000, 'timeout_ms', 50, 600000),
     burst: number(root.burst ?? 5, 'burst', 2, MAX_BURST),
