@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { io } from 'socket.io-client';
 import { parseConfig } from '../dist/config.js';
 import { Engine } from '../dist/engine.js';
+import { rawSocketIo } from '../dist/attacks.js';
 import { decode, encode } from '../dist/socketio.js';
 import { readMessages } from '../dist/schema.js';
 
@@ -83,6 +84,15 @@ test('settings that make no sense together are refused', () => {
     ['namespace: /shop', 'namespace: shop', /start with \//], ['send: [gold, $ack]', 'send: { type: gold }', /list that starts with the event name/],
     ['[buy, { item: potion, id: $uuid }, $ack]', '[buy, $ack, 1]', /only at the end/],
   ]) assert.throws(() => parseConfig(base.replace(from, to), here), why);
+});
+
+test('broken frames go to the namespace under test', () => {
+  const at = (ns) => new Map(rawSocketIo(ns).map((m) => [m.note, m.text]));
+  assert.equal(at('/').get('an event without a name'), '42[]');
+  assert.equal(at('/shop').get('an event without a name'), '42/shop,[]');
+  assert.deepEqual(decode(at('/shop').get('an answer nobody asked for'), '/shop'), { kind: 'answer', id: 999999, data: ['x'] });
+  assert.equal(decode(at('/shop').get('a binary event without its data'), '/shop').kind, 'event');
+  assert.equal(at('/shop').get('a namespace that does not exist'), '42/nowhere,["x"]');
 });
 
 test('reads and writes frames', () => {

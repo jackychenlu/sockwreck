@@ -29,11 +29,12 @@ export function decode(text: string, namespace: string): Packet {
   }
 }
 
-const at = (namespace: string) => (namespace === '/' ? '' : `${namespace},`);
-export const join = (namespace: string, auth?: Json): string => `40${at(namespace)}${auth === undefined ? '' : JSON.stringify(auth)}`;
+/** How a frame names its namespace. */
+export const prefix = (namespace: string) => (namespace === '/' ? '' : `${namespace},`);
+export const join = (namespace: string, auth?: Json): string => `40${prefix(namespace)}${auth === undefined ? '' : JSON.stringify(auth)}`;
 export const wantsAnswer = (message: Json): boolean => Array.isArray(message) && message.at(-1) === ACK;
 export const encode = (message: Json, namespace: string, id: number): string =>
-  `42${at(namespace)}${wantsAnswer(message) ? id : ''}${JSON.stringify(wantsAnswer(message) ? (message as Json[]).slice(0, -1) : message)}`;
+  `42${prefix(namespace)}${wantsAnswer(message) ? id : ''}${JSON.stringify(wantsAnswer(message) ? (message as Json[]).slice(0, -1) : message)}`;
 
 /** The address a Socket.IO client would open. Accepts the http:// form people know from io(). */
 export function address(url: URL): URL {
