@@ -1,5 +1,6 @@
 import { appendFileSync, closeSync, openSync, readFileSync } from 'node:fs';
 import { WebSocket, WebSocketServer } from 'ws';
+import { ACK, decode } from './socketio.js';
 import { UsageError, type Json } from './types.js';
 
 /** Sits between a client and the server and writes down text messages. Listens on this machine only. */
@@ -62,12 +63,18 @@ export function shape(values: Json[]): Schema {
 export function infer(file: string): { schema: Json; names: string[]; key: string; skipped: number } {
   let lines: string[];
   try { lines = readFileSync(file, 'utf8').split('\n').filter(Boolean); } catch { throw new UsageError(`cannot read ${file}`); }
-  const messages: Record<string, Json>[] = [];
+  const sent: string[] = [];
   let skipped = 0;
   for (const line of lines) {
     try {
       const { from, text } = JSON.parse(line);
-      if (from !== 'client') continue;
+      if (from === 'client') sent.push(String(text));
+    } catch { skipped++; }
+  }
+  if (sent.some((t) => EVENT.test(t))) return inferEvents(sent, skipped);
+  const messages: Record<string, Json>[] = [];
+  for (const text of sent) {
+    try {
       const m = JSON.parse(text);
       if (m && typeof m === 'object' && !Array.isArray(m)) messages.push(m); else skipped++;
     } catch { skipped++; }
@@ -82,4 +89,23 @@ export function infer(file: string): { schema: Json; names: string[]; key: strin
     return { title: n, ...s };
   });
   return { key, names, skipped, schema: { $schema: 'https://json-schema.org/draft/2020-12/schema', oneOf } as unknown as Json };
+}
+
+/** An event as Socket.IO writes it: 42["buy",{...}], maybe with a namespace and a number. */
+const EVENT = /^4[25](?:\d+-)?(\/[^,]*)?,?\d*\["/;
+
+/** One list for each event, with the shape of every argument. Heartbeats and answers are not messages, so they are left out. */
+function inferEvents(sent: string[], skipped: number): ReturnType<typeof infer> {
+  const events = sent.flatMap((t): Json[][] => {
+    const m = EVENT.exec(t);
+    const p = m && decode(t, m[1] ?? '/');
+    return p?.kind === 'event' ? [p.id === undefined ? p.data : [...p.data, ACK]] : [];
+  });
+  const names = [...new Set(events.map((e) => e[0] as string))];
+  const oneOf = names.map((name) => {
+    const mine = events.filter((e) => e[0] === name);
+    const places = Array.from({ length: Math.max(...mine.map((e) => e.length)) - 1 }, (_, i) => mine.filter((e) => e.length > i + 1).map((e) => e[i + 1]!));
+    return { title: name, type: 'array', prefixItems: [{ const: name }, ...places.map((all): Schema => (all.every((v) => v === ACK) ? { const: ACK } : shape(all)))] };
+  });
+  return { key: 'event', names, skipped, schema: { $schema: 'https://json-schema.org/draft/2020-12/schema', oneOf } as unknown as Json };
 }

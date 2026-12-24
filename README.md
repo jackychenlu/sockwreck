@@ -43,7 +43,7 @@ The first command finds six problems. The second finds none. `npm link` gives yo
 
 ## Test your own server
 
-The server can be written in any language. It only has to speak WebSocket and JSON.
+The server can be written in any language. It only has to speak WebSocket and JSON, or [Socket.IO](#a-socketio-server).
 
 ```sh
 sockwreck init    # writes sockwreck.yaml
@@ -100,6 +100,35 @@ You do not say what a purchase costs. sockwreck does it once normally, sees how 
 | `private.allowed` | More clients that may see the message. At least one client must be left out |
 | `settle_ms`, `timeout_ms`, `burst` | Quiet time before judging (80), longest wait for a reply (3000), copies in a burst (5) |
 
+### A Socket.IO server
+
+Add `protocol: socket.io` and write each message as the list that `emit` takes:
+
+```yaml
+target: http://127.0.0.1:3000
+protocol: socket.io
+namespace: /shop                   # optional, / by default
+
+clients:
+  alice: { auth: { token: alice-$run } }   # what io(url, { auth }) sends
+  bob: { auth: { token: bob-$run } }
+  eve: { auth: { token: eve-$run } }
+
+checks:
+  alive:
+    probe: { send: [balance, $ack], reply: [$ack, balance] }
+  once:
+    - client: alice
+      message: [buy, { item: potion, requestId: $uuid }, $ack]
+      done: [$ack, buy, { ok: true }]
+      probe: { send: [balance, $ack], reply: [$ack, balance], value: /2/amount }
+```
+
+- `$ack` at the end asks for an answer, like a callback in `emit`. The answer arrives as `[$ack, event, ...]`, so `/2` is its first argument.
+- An event the server sends looks like `[bought, { … }]`. In `reply`, `ready` and `done` you can leave out the last arguments.
+- A login that is an event goes in `hello`, as before.
+- sockwreck connects over WebSocket right away. A server that only allows long polling cannot be tested.
+
 ### No message format written down?
 
 Record normal traffic through a local proxy and let sockwreck guess it:
@@ -108,6 +137,8 @@ Record normal traffic through a local proxy and let sockwreck guess it:
 sockwreck record ws://127.0.0.1:8080/ws   # point your client at the address it prints
 sockwreck infer traffic.jsonl             # writes messages.schema.json
 ```
+
+A Socket.IO client has to skip long polling for this: `io("http://127.0.0.1:4199", { transports: ["websocket"] })`.
 
 `traffic.jsonl` can hold passwords and private text. Do not share it. The schema holds field names, types and message type names, but none of the other values.
 
@@ -129,7 +160,7 @@ sockwreck run --target wss://staging.example.com/ws \
 ## What it does not do
 
 - **It does not prove a server is correct.** Races depend on timing. Passing means these cases did not break it. `--repeat` tries more often.
-- **JSON text messages only.** No Protobuf or MessagePack, and no Socket.IO framing.
+- **JSON text messages only.** No Protobuf or MessagePack. In Socket.IO, events with binary data are received but never sent, and other parsers do not work.
 - **`once` needs a number that moves by the same amount each time.**
 - **Rate limits by IP address can look like an outage.** Turn them off on the test server.
 - **Slow servers make slow runs**, because it waits about three times as long as one operation takes.
@@ -143,7 +174,7 @@ sockwreck run --target wss://staging.example.com/ws \
 npm test
 ```
 
-The tests turn on one demo bug at a time and require exactly that bug to be reported, and nothing on the fixed server. Runs on Linux have been tested. macOS and Windows have not.
+The tests turn on one demo bug at a time and require exactly that bug to be reported, and nothing on the fixed server. They do the same with a real Socket.IO 4 server; version 3 uses the same messages but has not been tried. Runs on Linux have been tested. macOS and Windows have not.
 
 It uses [ws](https://github.com/websockets/ws) (MIT) and [yaml](https://github.com/eemeli/yaml) (ISC). The idea of testing from a schema owes a lot to [Schemathesis](https://github.com/schemathesis/schemathesis), which does it for HTTP. No code was taken from it.
 

@@ -63,6 +63,10 @@ export function matches(got: unknown, want: Json): boolean {
   return got === want;
 }
 
+/** Like matches, but a list may be longer than what was asked for. */
+export const matchesStart = (got: unknown, want: Json): boolean =>
+  Array.isArray(want) ? Array.isArray(got) && want.every((w, i) => matches(got[i], w)) : matches(got, want);
+
 export function pointer(v: unknown, path: string): unknown {
   let cur = v;
   for (const part of path.split('/').slice(1)) {

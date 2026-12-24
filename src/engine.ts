@@ -3,6 +3,7 @@ import { Attempt, type Result, type Tuning } from './attempt.js';
 import { checkTarget, type Permission } from './safety.js';
 import { loadMessages, type Message } from './schema.js';
 import { portOpen, ServerProcess } from './server-process.js';
+import { address } from './socketio.js';
 import { shrink } from './shrink.js';
 import { type Attack, type Case, type Config, type Finding, UsageError } from './types.js';
 
@@ -28,7 +29,8 @@ export class Engine {
   private dirty = false;
 
   constructor(private readonly config: Config, private readonly opts: Options) {
-    this.url = checkTarget(config.target, opts.permission);
+    this.url = checkTarget(config.socketio ? config.target.replace(/^http/, 'ws') : config.target, opts.permission);
+    if (config.socketio) this.url = address(this.url);
     this.server = new ServerProcess(config, this.url);
     this.tuning = { settleMs: config.settleMs, watchBystander: true };
   }
@@ -59,6 +61,8 @@ export class Engine {
     const began = performance.now();
     const report: Report = { target: this.url.href, seed: this.opts.seed, cases: 0, attempts: 0, seconds: 0, attacks: {}, findings: [], unverified: [] };
     const messages: Message[] = this.config.schema ? loadMessages(this.config.schema) : [];
+    // A schema for Socket.IO usually describes the data only. The message's name is then the event.
+    if (this.config.socketio) for (const m of messages) if (!Array.isArray(m.sample)) m.sample = [m.name, m.sample];
     try {
       const cases = await this.plan(messages, report);
       this.opts.log(`${cases.length} cases, seed ${this.opts.seed}`);
