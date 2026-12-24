@@ -1,4 +1,5 @@
 import type { Message } from './schema.js';
+import { prefix } from './socketio.js';
 import { bind, hasId, matches } from './template.js';
 import type { Case, Config, Json, JsonObject, OnceCheck, PrivateCheck, Step } from './types.js';
 import { label } from './attempt.js';
@@ -113,22 +114,25 @@ export const RAW: Mutant[] = [
   { note: 'binary data', kind: 'raw', base64: '/wD+gICA' },
 ];
 
-/** The same idea one layer lower: frames that no Socket.IO client would send. */
-export const RAW_SOCKET_IO: Mutant[] = [
-  { note: 'empty text', kind: 'raw', text: '' },
-  { note: 'an unknown packet type', kind: 'raw', text: '9' },
-  { note: 'an event without a name', kind: 'raw', text: '42[]' },
-  { note: 'an event that is an object', kind: 'raw', text: '42{"type":"x"}' },
-  { note: 'a cut-off event', kind: 'raw', text: '42["x"' },
-  { note: 'an event named "disconnect"', kind: 'raw', text: '42["disconnect"]' },
-  { note: 'an event with a number for a name', kind: 'raw', text: '42[1]' },
-  { note: 'a __proto__ key', kind: 'raw', text: '42["__proto__",{"__proto__":{"admin":true}}]' },
-  { note: 'an answer nobody asked for', kind: 'raw', text: '43999999["x"]' },
-  { note: 'a namespace that does not exist', kind: 'raw', text: '42/nowhere,["x"]' },
-  { note: 'a binary event without its data', kind: 'raw', text: '451-["x",{"_placeholder":true,"num":7}]' },
-  { note: '5,000 nested lists', kind: 'raw', text: `42["x",${'['.repeat(5000)}${']'.repeat(5000)}]` },
-  { note: 'binary data', kind: 'raw', base64: '/wD+gICA' },
-];
+/** The same idea one layer lower: frames that no Socket.IO client would send, to the namespace under test. */
+export const rawSocketIo = (namespace: string): Mutant[] => {
+  const ns = prefix(namespace);
+  return [
+    { note: 'empty text', kind: 'raw', text: '' },
+    { note: 'an unknown packet type', kind: 'raw', text: '9' },
+    { note: 'an event without a name', kind: 'raw', text: `42${ns}[]` },
+    { note: 'an event that is an object', kind: 'raw', text: `42${ns}{"type":"x"}` },
+    { note: 'a cut-off event', kind: 'raw', text: `42${ns}["x"` },
+    { note: 'an event named "disconnect"', kind: 'raw', text: `42${ns}["disconnect"]` },
+    { note: 'an event with a number for a name', kind: 'raw', text: `42${ns}[1]` },
+    { note: 'a __proto__ key', kind: 'raw', text: `42${ns}["__proto__",{"__proto__":{"admin":true}}]` },
+    { note: 'an answer nobody asked for', kind: 'raw', text: `43${ns}999999["x"]` },
+    { note: 'a namespace that does not exist', kind: 'raw', text: '42/nowhere,["x"]' },
+    { note: 'a binary event without its data', kind: 'raw', text: `451-${ns}["x",{"_placeholder":true,"num":7}]` },
+    { note: '5,000 nested lists', kind: 'raw', text: `42${ns}["x",${'['.repeat(5000)}${']'.repeat(5000)}]` },
+    { note: 'binary data', kind: 'raw', base64: '/wD+gICA' },
+  ];
+};
 
 /** Every message we know. A message from the config wins over one made up from the schema. */
 export function knownMessages(config: Config, schema: Message[]): { name: string; client: string; message: Json }[] {
@@ -170,7 +174,7 @@ export function aliveCases(config: Config, schema: Message[], batch: number, ran
       out.push({ title: batch === 1 ? `${name}: ${mutants[i]!.note}` : `${name}: broken messages ${i + 1} to ${Math.min(i + batch, mutants.length)}`, attack: 'malformed', steps });
     }
   };
-  batches('any message', client, config.socketio ? RAW_SOCKET_IO : RAW);
+  batches('any message', client, config.socketio ? rawSocketIo(config.socketio.namespace) : RAW);
   for (const k of known) batches(k.name, k.client, mutate(k.message));
 
   for (const k of known) {
