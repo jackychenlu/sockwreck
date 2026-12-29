@@ -9,6 +9,8 @@
   <img src="https://img.shields.io/badge/license-MIT-30363d?style=for-the-badge" alt="license: MIT">
 </p>
 
+<h3>English | <a href="README.zh-TW.md">繁體中文</a></h3>
+
 <b>Break your own WebSocket server before your users do.</b>
 
 <br>
