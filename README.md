@@ -1,32 +1,47 @@
-# sockwreck
+<div align="center">
 
-**Break your own WebSocket server before your users do.**
+<h1>sockwreck 🧦</h1>
 
-sockwreck sends your server broken messages, the same request many times at once, messages in the wrong order, dropped connections and two clients acting at the same moment. It then checks three things:
+<p align="center">
+  <img src="https://img.shields.io/badge/tests-WebSocket%20%C2%B7%20Socket.IO-b3261e?style=for-the-badge" alt="tests: WebSocket · Socket.IO">
+  <img src="https://img.shields.io/badge/your%20server-any%20language-1f6f8b?style=for-the-badge" alt="your server: any language">
+  <img src="https://img.shields.io/badge/node-20%2B-339933?style=for-the-badge" alt="node: 20+">
+  <img src="https://img.shields.io/badge/license-MIT-30363d?style=for-the-badge" alt="license: MIT">
+</p>
 
-- **It counts once.** One purchase is charged once, even if it is sent twice.
-- **It stays private.** A direct message reaches only the people it is meant for.
-- **It stays up.** No message can crash or hang the server, or cut off someone else.
+<b>Break your own WebSocket server before your users do.</b>
 
-When a rule breaks, you get the shortest script it could find that still breaks it:
+<br>
 
-```text
-1. [takes effect once] asked for 1, but it took effect 2 times: the value went from 100 to 80
-   Attack: burst (buy a potion: same request 5 times at once)
-   Shortest script: 3 steps, down from 6. It came back in 5 of 5 tries.
-         5 ms  value at /amount is 100
-         6 ms  alice#1 connects and logs in
-         7 ms  alice#1 -> {"type":"buy","item":"potion","quantity":1,"requestId":"23867a0e-…"}
-         7 ms  alice#1 -> {"type":"buy","item":"potion","quantity":1,"requestId":"23867a0e-…"}
-        13 ms  alice#1 <- {"type":"bought","item":"potion","quantity":1,"requestId":"23867a0e-…"}
-        13 ms  alice#1 <- {"type":"bought","item":"potion","quantity":1,"requestId":"23867a0e-…"}
-       103 ms  value at /amount is 80
-```
+![The demo: eight problems found in a small shop server, the first one shrunk to three steps](docs/demo.png)
+
+</div>
+
+sockwreck sends your server broken messages, the same request many times at once, messages in the wrong order, dropped connections and two clients acting at the same moment. When a rule breaks, you get the shortest script it could find that still breaks it.
 
 > [!WARNING]
 > sockwreck sends broken data on purpose. It can crash a server and change its data. Use a test server with test data. **Only test servers you own or have permission to test.** By default it refuses any host that is not this machine.
 
-## Try it
+## Features 🎯
+
+- [x] **It counts once.** One purchase is charged once, even if it is sent twice
+- [x] **It stays private.** A direct message reaches only the people it is meant for
+- [x] **It stays up.** No message can crash or hang the server, or cut off someone else
+- [x] **Shrinks every problem** to a short script that you can replay after the fix
+- [x] **Works with any language** that speaks WebSocket and JSON, or Socket.IO
+- [x] **Guesses the message format** from recorded traffic when nobody wrote it down
+- [x] **Reports for people and for CI:** Markdown, JSON and exit codes
+- [x] **Never counts an unclear check as a pass**
+
+## Requirements 📦
+
+| You need | For |
+| :-- | :-- |
+| Node.js 20 or newer | Running sockwreck |
+| A **test** server that speaks WebSocket and JSON, or Socket.IO | Your own checks. The demo brings its own |
+| An AsyncAPI 2/3 or JSON Schema file | Optional, it gives better broken messages |
+
+## Quick start 🚀
 
 You need Node.js 20 or newer. sockwreck is not on npm yet, so run it from the source:
 
@@ -39,9 +54,29 @@ node dist/cli.js demo          # a small shop server with six bugs left in
 node dist/cli.js demo --fixed  # the same server with the bugs fixed
 ```
 
-The first command finds six problems. The second finds none. `npm link` gives you the `sockwreck` command.
+The first command finds every one of the six bugs. It lists eight problems, because a crash is listed once for each error it ends with. The second finds none. `npm link` gives you the `sockwreck` command.
 
-## Test your own server
+The same demo with the bugs fixed:
+
+![The fixed demo server: no problem found in 87 cases](docs/demo-fixed.png)
+
+## How it works 🧭
+
+```mermaid
+flowchart LR
+    C["sockwreck.yaml<br>clients and checks"] --> N["Do it once normally<br>and measure"]
+    N --> A["Attack<br>burst, broken, wrong order,<br>dropped, two at once"]
+    A --> S["Your test server"]
+    S --> J{"Did a rule<br>break?"}
+    J -->|no| A
+    J -->|yes| K["Take steps away<br>while it still breaks"]
+    K --> R["Shortest script,<br>report and case file"]
+    R -.->|"sockwreck replay"| S
+```
+
+You do not say what a purchase costs. sockwreck does it once normally, sees how far the value moves, and uses that to count.
+
+## Test your own server 🎮
 
 The server can be written in any language. It only has to speak WebSocket and JSON, or [Socket.IO](#a-socketio-server).
 
@@ -86,8 +121,6 @@ flows:                             # messages that have a normal order
   - client: alice
     messages: [{ type: reserve, item: sword }, { type: confirm }]
 ```
-
-You do not say what a purchase costs. sockwreck does it once normally, sees how far the value moves, and uses that to count.
 
 | Setting | Meaning |
 | --- | --- |
@@ -157,7 +190,7 @@ sockwreck run --target wss://staging.example.com/ws \
   --allow-host staging.example.com --i-have-permission
 ```
 
-## What it does not do
+## What it does not do 🚫
 
 - **It does not prove a server is correct.** Races depend on timing. Passing means these cases did not break it. `--repeat` tries more often.
 - **JSON text messages only.** No Protobuf or MessagePack. In Socket.IO, events with binary data are received but never sent, and other parsers do not work.
@@ -168,7 +201,21 @@ sockwreck run --target wss://staging.example.com/ws \
 - `$ref` to another file is not supported, and `pattern` in a schema is not solved. Put an `example` on those fields.
 - `server.command` runs in a shell. Only use config files you trust.
 
-## Development
+## Questions 🤔
+
+### ❓ It refuses my server
+
+By default only this machine is allowed. For another one, name the host and say that you may test it: see [A server on another machine](#a-server-on-another-machine).
+
+### ❓ It found nothing. Is my server correct?
+
+It means that these cases did not break it. Races depend on timing, and `--repeat` tries more often.
+
+### ❓ Every check fails after the first crash
+
+Set `server.command`, so that sockwreck can start the server again.
+
+## Development 🛠️
 
 ```sh
 npm test
@@ -178,6 +225,6 @@ The tests turn on one demo bug at a time and require exactly that bug to be repo
 
 It uses [ws](https://github.com/websockets/ws) (MIT) and [yaml](https://github.com/eemeli/yaml) (ISC). The idea of testing from a schema owes a lot to [Schemathesis](https://github.com/schemathesis/schemathesis), which does it for HTTP. No code was taken from it.
 
-## License
+## License 📝
 
-MIT
+MIT, see [LICENSE](LICENSE).
